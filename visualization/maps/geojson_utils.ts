@@ -27,6 +27,10 @@ const ALIASES: Record<string, string> = {
   "NANGGROE ACEH DARUSSALAM": "ACEH",
   "DAERAH KHUSUS IBUKOTA JAKARTA": "DKI JAKARTA",
   "BANGKA BELITUNG": "KEPULAUAN BANGKA BELITUNG",
+  "KAB TOLI TOLI": "KAB TOLI TOLI",
+  "KABUPATEN TOLI TOLI": "KAB TOLI TOLI",
+  "KOTA PADANG SIDEMPUAN": "KOTA PADANGSIDEMPUAN",
+  "KOTA PADANGSIDEMPUAN": "KOTA PADANGSIDEMPUAN",
 };
 
 /** "PROV. D.K.I. JAKARTA" -> "DKI JAKARTA", "Daerah Istimewa Yogyakarta" -> "DI YOGYAKARTA" */
@@ -93,6 +97,65 @@ export function colorForValue(value: number | undefined, breaks: number[], noDat
   while (i < breaks.length && value >= breaks[i]) i++;
   return SEQUENTIAL_SCALE[Math.min(i, SEQUENTIAL_SCALE.length - 1)];
 }
+
+/**
+ * Kunci pencocokan kabupaten/kota. Jenis (KAB/KOTA) ikut dalam kunci karena banyak nama kembar
+ * (mis. "Kab. Bandung" dan "Kota Bandung").
+ *   "KAB. ADM. KEP. SERIBU"      -> "KAB KEPULAUAN SERIBU"
+ *   "KOTA ADM. JAKARTA PUSAT"    -> "KOTA JAKARTA PUSAT"
+ *   ("Bandung", "Kota")          -> "KOTA BANDUNG"   (jenis bisa diberikan terpisah, seperti di banyak GeoJSON)
+ */
+
+
+export function kabupatenKey(name: string, type?: string): string {
+  let s = name
+    .toUpperCase()
+    .replace(/[.-]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  const t = (type ?? "")
+    .toUpperCase()
+    .replace(/[.-]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  let jenis = "";
+
+  if (/^KOTA\b/.test(s) || /^KOTA\b/.test(t)) {
+    jenis = "KOTA";
+  } else if (/^(KABUPATEN|KAB)\b/.test(s) || /^(KABUPATEN|KAB)\b/.test(t)) {
+    jenis = "KAB";
+  }
+
+  s = s
+    .replace(/^(KABUPATEN|KAB|KOTA)\b\s*/, "")
+    .replace(/\b(ADMINISTRASI|ADM)\b/g, " ")
+    .replace(/\bKEP\b/g, "KEPULAUAN")
+    .replace(/SUMATRA/g, "SUMATERA")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  const key = `${jenis} ${s}`.trim();
+
+  const aliases: Record<string, string> = {
+    "KAB TOLITOLI": "KAB TOLI TOLI",
+    "KAB TOLI TOLI": "KAB TOLI TOLI",
+
+    "KOTA PADANG SIDEMPUAN": "KOTA PADANGSIDIMPUAN",
+    "KOTA PADANG SIDIMPUAN": "KOTA PADANGSIDIMPUAN",
+    "KOTA PADANGSIDIMPUAN": "KOTA PADANGSIDIMPUAN",
+
+    "KOTA PALANGKA RAYA": "KOTA PALANGKARAYA",
+    "KOTA PALANGKARAYA": "KOTA PALANGKARAYA",
+
+    "KOTA TANJUNG BALAI": "KOTA TANJUNGBALAI",
+    "KOTA TANJUNGBALAI": "KOTA TANJUNGBALAI",
+  };
+
+  return aliases[key] ?? key;
+}
+
 
 export const INDONESIA_BOUNDS: [[number, number], [number, number]] = [
   [-11.5, 94.5],
