@@ -1,6 +1,7 @@
-
 import { useEffect, useMemo, useState } from 'react';
 import ReactECharts from 'echarts-for-react';
+import type { FeatureCollection } from 'geojson';
+
 import {
   School,
   MapPinned,
@@ -29,16 +30,92 @@ import type {
   EducationLevelDistribution,
 } from '../types/geographic.types';
 
+
+import { schoolAggregates } from '../../../visualization/charts/school_aggregates';
+import KabupatenChoroplethMap from '../../../visualization/maps/kabupaten_choropleth_map';
+import { kabupatenKey } from '../../../visualization/maps/geojson_utils';
+
+function prepareGeoJSON(data: FeatureCollection): FeatureCollection {
+  const features = data.features.map((feature, index) => {
+    const properties = (feature.properties ?? {}) as Record<string, unknown>;
+
+    const nameKeys = [
+      'name',
+      'NAME_2',
+      'name_2',
+      'kabupaten',
+      'KABUPATEN',
+      'WADMKK',
+      'NAMOBJ',
+      'KAB_KOTA',
+      'kab_kota',
+      'nama',
+      'NAMA',
+    ];
+
+    const codeKeys = [
+      'code',
+      'id',
+      'KODE',
+      'KODE_KAB',
+      'KODE_WIL',
+      'KODE_KABKOT',
+      'ID_2',
+      'fid',
+      'OBJECTID',
+    ];
+
+    const findValue = (keys: string[]) => {
+      for (const key of keys) {
+        const value = properties[key];
+
+        if (
+          value !== undefined &&
+          value !== null &&
+          String(value).trim() !== ''
+        ) {
+          return String(value).trim();
+        }
+      }
+
+      return '';
+    };
+
+    const name = findValue(nameKeys);
+    const code = findValue(codeKeys) || String(index);
+
+    return {
+      ...feature,
+      properties: {
+        ...properties,
+        name,
+        code,
+      },
+    };
+  });
+
+  return {
+    ...data,
+    features,
+  } as FeatureCollection;
+}
+
 function GeographicAnalysis() {
   const [summary, setSummary] = useState<GeographicData | null>(null);
   const [provinces, setProvinces] = useState<ProvinceData[]>([]);
   const [kabupatenList, setKabupatenList] = useState<KabupatenDistribution[]>([]);
 
   const [selectedKabupaten, setSelectedKabupaten] = useState('');
+  const [selectedFeatureId, setSelectedFeatureId] = useState<string | null>(null);
+
   const [kabupatenDetail, setKabupatenDetail] =
     useState<KabupatenDetail | null>(null);
   const [kecamatan, setKecamatan] = useState<KecamatanDistribution[]>([]);
   const [levels, setLevels] = useState<EducationLevelDistribution[]>([]);
+
+  const [geojson, setGeojson] = useState<FeatureCollection | null>(null);
+  const [mapLoading, setMapLoading] = useState(true);
+  const [mapError, setMapError] = useState('');
 
   const [loading, setLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -57,7 +134,7 @@ function GeographicAnalysis() {
       maximumFractionDigits: 1,
     }).format(value);
 
-  // Mengambil ringkasan, provinsi, dan kabupaten/kota.
+  // Mengambil data utama dari backend.
   useEffect(() => {
     const fetchGeographicData = async () => {
       try {
@@ -96,7 +173,57 @@ function GeographicAnalysis() {
     fetchGeographicData();
   }, []);
 
-  // Mengambil detail sesuai kabupaten/kota yang dipilih.
+  // Mengambil GeoJSON untuk peta kabupaten/kota.
+  useEffect(() => {
+    const fetchMapData = async () => {
+      try {
+        const response = await fetch('/geojson/kab_kota.geojson');
+
+        if (!response.ok) {
+          throw new Error('File GeoJSON tidak ditemukan.');
+        }
+
+        const data = (await response.json()) as FeatureCollection;
+        setGeojson(prepareGeoJSON(data));
+      } catch {
+        setMapError(
+          'Peta gagal dimuat. Periksa file frontend/public/geojson/kab_kota.geojson.'
+        );
+      } finally {
+        setMapLoading(false);
+      }
+    };
+
+    fetchMapData();
+  }, []);
+
+  // Menghubungkan pilihan dropdown dengan fitur peta.
+  useEffect(() => {
+    if (!geojson || !selectedKabupaten) {
+      setSelectedFeatureId(null);
+      return;
+    }
+
+    const selectedKey = kabupatenKey(selectedKabupaten);
+
+    const selectedFeature = geojson.features.find((feature) => {
+      const properties = (feature.properties ?? {}) as Record<string, unknown>;
+      const featureName = String(properties.name ?? '');
+
+      return kabupatenKey(featureName) === selectedKey;
+    });
+
+    const properties = (selectedFeature?.properties ?? {}) as Record<
+      string,
+      unknown
+    >;
+
+    setSelectedFeatureId(
+      selectedFeature ? String(properties.code ?? '') : null
+    );
+  }, [geojson, selectedKabupaten]);
+
+  // Mengambil detail kabupaten/kota yang dipilih.
   useEffect(() => {
     if (!selectedKabupaten) return;
 
@@ -154,7 +281,30 @@ function GeographicAnalysis() {
     };
   }, [selectedKabupaten]);
 
-  // 1. Grafik 10 provinsi dengan peserta didik terbanyak.
+  // Menghubungkan klik peta dengan pilihan kabupaten/kota.
+  const handleMapRegionClick = (
+    featureId: string,
+    regionName: string
+  ) => {
+    setSelectedFeatureId(featureId);
+
+    const selected = kabupatenList.find(
+      (item) =>
+        kabupatenKey(item.kabupaten) === kabupatenKey(regionName)
+    );
+
+    if (selected) {
+      setSelectedKabupaten(selected.kabupaten);
+    }
+  };
+
+  // Data agregat untuk peta.
+  const mapData = useMemo(
+    () => schoolAggregates?.kabupaten ?? [],
+    []
+  );
+
+  // Grafik 10 provinsi dengan peserta didik terbanyak.
   const provinceChartOption = useMemo(() => {
     const sorted = [...provinces]
       .sort(
@@ -215,7 +365,7 @@ function GeographicAnalysis() {
     };
   }, [provinces]);
 
-  // 2. Grafik 10 kabupaten/kota dengan sekolah terbanyak.
+  // Grafik 10 kabupaten/kota dengan sekolah terbanyak.
   const kabupatenChartOption = useMemo(() => {
     const sorted = [...kabupatenList]
       .sort((a, b) => b.total_sekolah - a.total_sekolah)
@@ -273,7 +423,7 @@ function GeographicAnalysis() {
     };
   }, [kabupatenList]);
 
-  // 3. Grafik distribusi sekolah per kecamatan.
+  // Grafik distribusi sekolah per kecamatan.
   const kecamatanChartOption = useMemo(() => {
     const sorted = [...kecamatan].sort(
       (a, b) => b.total_sekolah - a.total_sekolah
@@ -342,7 +492,7 @@ function GeographicAnalysis() {
     };
   }, [kecamatan]);
 
-  // 4. Grafik donut distribusi jenjang pendidikan.
+  // Grafik donut distribusi jenjang pendidikan.
   const levelsChartOption = useMemo(
     () => ({
       animationDuration: 700,
@@ -393,25 +543,25 @@ function GeographicAnalysis() {
   );
 
   // Filter tabel kabupaten/kota.
-  const filteredKabupaten = useMemo(() => {
-    return kabupatenList.filter((item) =>
-      item.kabupaten
-        .toLowerCase()
-        .includes(searchKabupaten.toLowerCase())
-    );
-  }, [kabupatenList, searchKabupaten]);
+  const filteredKabupaten = useMemo(
+    () =>
+      kabupatenList.filter((item) =>
+        item.kabupaten
+          .toLowerCase()
+          .includes(searchKabupaten.toLowerCase())
+      ),
+    [kabupatenList, searchKabupaten]
+  );
 
   const displayedKabupaten = showAllKabupaten
     ? filteredKabupaten
     : filteredKabupaten.slice(0, 15);
 
-  // Style kartu visualisasi.
   const chartCard =
     'min-w-0 w-full overflow-hidden rounded-2xl border border-slate-200 bg-white p-5 shadow-sm';
 
   const sourceText = 'mt-3 text-xs text-slate-400';
 
-  // Loading halaman.
   if (loading) {
     return (
       <div className="flex items-center justify-center gap-3 py-20 text-slate-500">
@@ -421,7 +571,6 @@ function GeographicAnalysis() {
     );
   }
 
-  // Error halaman.
   if (error || !summary) {
     return (
       <div className="rounded-xl border border-red-200 bg-red-50 p-5 text-sm text-red-600">
@@ -430,7 +579,6 @@ function GeographicAnalysis() {
     );
   }
 
-  // Empat kartu statistik.
   const stats = [
     {
       title: 'Total Sekolah',
@@ -456,7 +604,6 @@ function GeographicAnalysis() {
 
   return (
     <section className="min-w-0 w-full">
-      {/* Judul halaman */}
       <div className="mb-8">
         <h2 className="text-2xl font-bold text-slate-900">
           Geographic Analysis
@@ -468,7 +615,7 @@ function GeographicAnalysis() {
         </p>
       </div>
 
-      {/* Empat kartu statistik */}
+      {/* Kartu statistik */}
       <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-4">
         {stats.map((stat) => {
           const Icon = stat.icon;
@@ -496,8 +643,52 @@ function GeographicAnalysis() {
         })}
       </div>
 
-      {/* Distribusi peserta didik per provinsi */}
+      {/* Peta choropleth kabupaten/kota */}
       <div className="mt-8">
+        <div className={chartCard}>
+          <div className="mb-4">
+            <h3 className="font-semibold text-slate-800">
+              Peta Persebaran Sekolah Indonesia
+            </h3>
+
+            <p className="mt-1 text-sm text-slate-500">
+              Distribusi jumlah sekolah negeri dan swasta pada setiap
+              kabupaten/kota. Klik wilayah untuk melihat analisis detail.
+            </p>
+          </div>
+
+          {mapLoading ? (
+            <div className="flex items-center justify-center gap-3 py-24 text-slate-500">
+              <LoaderCircle className="animate-spin" size={22} />
+              Memuat peta Indonesia...
+            </div>
+          ) : mapError ? (
+            <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-600">
+              {mapError}
+            </div>
+          ) : geojson && mapData.length > 0 ? (
+            <KabupatenChoroplethMap
+              geojson={geojson}
+              data={mapData}
+              selectedFeatureId={selectedFeatureId}
+              height={560}
+              onRegionClick={handleMapRegionClick}
+            />
+          ) : (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-700">
+              Data peta atau agregasi sekolah tidak tersedia.
+            </div>
+          )}
+
+          <p className={sourceText}>
+            Sumber: EDU-MAP — agregasi data sekolah berdasarkan kabupaten/kota.
+            Wilayah tanpa data ditampilkan dengan warna abu-abu.
+          </p>
+        </div>
+      </div>
+
+      {/* Distribusi peserta didik per provinsi */}
+      <div className="mt-5">
         <div className={chartCard}>
           <h3 className="font-semibold text-slate-800">
             Distribusi Peserta Didik per Provinsi
@@ -582,11 +773,9 @@ function GeographicAnalysis() {
               <thead>
                 <tr className="border-b border-slate-200 text-xs uppercase text-slate-500">
                   <th className="px-3 py-3 font-semibold">No.</th>
-
                   <th className="px-3 py-3 font-semibold">
                     Kabupaten/Kota
                   </th>
-
                   <th className="px-3 py-3 text-right font-semibold">
                     Total Sekolah
                   </th>
@@ -655,8 +844,8 @@ function GeographicAnalysis() {
               </h3>
 
               <p className="mt-1 text-sm text-slate-500">
-                Pilih kabupaten/kota untuk melihat distribusi sekolah
-                lebih rinci.
+                Pilih kabupaten/kota atau klik wilayah pada peta untuk
+                melihat distribusi sekolah lebih rinci.
               </p>
             </div>
 
@@ -689,12 +878,10 @@ function GeographicAnalysis() {
             </div>
           ) : kabupatenDetail ? (
             <>
-              {/* Statistik wilayah */}
               <div className="mt-6 grid grid-cols-1 gap-5 sm:grid-cols-2">
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-5">
                   <div className="flex items-center gap-3 text-slate-500">
                     <School size={20} className="text-blue-600" />
-
                     <span className="text-sm font-medium">
                       Total Sekolah
                     </span>
@@ -708,7 +895,6 @@ function GeographicAnalysis() {
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-5">
                   <div className="flex items-center gap-3 text-slate-500">
                     <MapPinned size={20} className="text-blue-600" />
-
                     <span className="text-sm font-medium">
                       Total Kecamatan
                     </span>
@@ -720,7 +906,7 @@ function GeographicAnalysis() {
                 </div>
               </div>
 
-              {/* Grafik distribusi sekolah per kecamatan */}
+              {/* Distribusi sekolah per kecamatan */}
               <div className="mt-6 min-w-0 rounded-xl border border-slate-200 p-4 sm:p-6">
                 <div>
                   <h4 className="font-semibold text-slate-800">
@@ -751,7 +937,7 @@ function GeographicAnalysis() {
                 )}
               </div>
 
-              {/* Grafik distribusi jenjang pendidikan */}
+              {/* Distribusi jenjang pendidikan */}
               <div className="mt-5 min-w-0 rounded-xl border border-slate-200 p-4 sm:p-6">
                 <div>
                   <h4 className="font-semibold text-slate-800">
