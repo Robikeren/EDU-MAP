@@ -1,13 +1,17 @@
 
 import { useMemo } from "react";
 import { MapContainer, GeoJSON } from "react-leaflet";
-import type { Layer, PathOptions } from "leaflet";
+import type { Layer, PathOptions, LeafletMouseEvent } from "leaflet";
 import type { FeatureCollection, Feature } from "geojson";
 import "leaflet/dist/leaflet.css";
 
 import type { KabupatenRow } from "../charts/school_aggregates";
 import { kabupatenKey, escapeHtml } from "./geojson_utils";
-import { SEQUENTIAL_SCALE, formatNumber, FONT_FAMILY } from "../charts/chart_theme";
+import {
+  SEQUENTIAL_SCALE,
+  formatNumber,
+  FONT_FAMILY,
+} from "../charts/chart_theme";
 
 interface KabupatenChoroplethMapProps {
   geojson: FeatureCollection;
@@ -38,38 +42,52 @@ export default function KabupatenChoroplethMap({
     return geojson.features
       .map((feature) => {
         const name = String(feature.properties?.name ?? "");
-        const row = dataByName.get(kabupatenKey(name));
-        return row?.total;
+        return dataByName.get(kabupatenKey(name))?.total;
       })
       .filter((value): value is number => value !== undefined);
   }, [geojson, dataByName]);
 
   const breaks = useMemo(() => {
     const sorted = [...matchedValues].sort((a, b) => a - b);
+
     if (sorted.length === 0) return [];
 
-    return Array.from({ length: SEQUENTIAL_SCALE.length - 1 }, (_, i) => {
-      const index = Math.min(
-        sorted.length - 1,
-        Math.floor(((i + 1) / SEQUENTIAL_SCALE.length) * sorted.length)
-      );
-      return sorted[index];
-    });
+    return Array.from(
+      { length: SEQUENTIAL_SCALE.length - 1 },
+      (_, index) => {
+        const position = Math.min(
+          sorted.length - 1,
+          Math.floor(
+            ((index + 1) / SEQUENTIAL_SCALE.length) * sorted.length
+          )
+        );
+
+        return sorted[position];
+      }
+    );
   }, [matchedValues]);
 
   const styleFor = (feature?: Feature): PathOptions => {
     const name = String(feature?.properties?.name ?? "");
     const row = dataByName.get(kabupatenKey(name));
-    const selected = String(feature?.properties?.code) === selectedFeatureId;
+    const code = String(feature?.properties?.code ?? "");
+    const selected = code === selectedFeatureId;
 
     let colorIndex = 0;
-    while (colorIndex < breaks.length && row && row.total >= breaks[colorIndex]) {
+
+    while (
+      colorIndex < breaks.length &&
+      row &&
+      row.total >= breaks[colorIndex]
+    ) {
       colorIndex++;
     }
 
     return {
       fillColor: row
-        ? SEQUENTIAL_SCALE[Math.min(colorIndex, SEQUENTIAL_SCALE.length - 1)]
+        ? SEQUENTIAL_SCALE[
+            Math.min(colorIndex, SEQUENTIAL_SCALE.length - 1)
+          ]
         : "#e5e7eb",
       fillOpacity: 0.85,
       color: selected ? "#111827" : "#ffffff",
@@ -78,7 +96,10 @@ export default function KabupatenChoroplethMap({
   };
 
   const onEachFeature = (feature: Feature, layer: Layer) => {
-    const name = String(feature.properties?.name ?? "Wilayah tidak diketahui");
+    const name = String(
+      feature.properties?.name ?? "Wilayah tidak diketahui"
+    );
+
     const code = String(feature.properties?.code ?? "");
     const row = dataByName.get(kabupatenKey(name));
 
@@ -95,27 +116,46 @@ export default function KabupatenChoroplethMap({
           <span style="color:#6b7280">Tidak ada data</span>
         </div>`;
 
-    (layer as any).bindTooltip(tooltip, { sticky: true });
+    layer.bindTooltip(tooltip, { sticky: true });
 
     layer.on({
-      mouseover: (event: any) => {
-        event.target.setStyle({
-          weight: 2,
-          color: "#123f4f",
-          fillOpacity: 1,
-        });
+      mouseover: (event: LeafletMouseEvent) => {
+        const target = event.target;
+
+        if ("setStyle" in target && typeof target.setStyle === "function") {
+          target.setStyle({
+            weight: 2,
+            color: "#123f4f",
+            fillOpacity: 1,
+          });
+        }
       },
-      mouseout: (event: any) => {
-        event.target.setStyle(styleFor(feature));
+
+      mouseout: (event: LeafletMouseEvent) => {
+        const target = event.target;
+
+        if ("setStyle" in target && typeof target.setStyle === "function") {
+          target.setStyle(styleFor(feature));
+        }
       },
-      click: () => onRegionClick?.(code, name),
+
+      click: () => {
+        onRegionClick?.(code, name);
+      },
     });
   };
 
   const layerKey = `${selectedFeatureId}|${data.length}|${matchedValues.length}`;
 
   return (
-    <div style={{ position: "relative", width: "100%", height }}>
+    <div
+      style={{
+        position: "relative",
+        width: "100%",
+        height,
+        minHeight: 400,
+      }}
+    >
       <MapContainer
         center={[-2.5, 118]}
         zoom={4}
@@ -132,7 +172,7 @@ export default function KabupatenChoroplethMap({
         <GeoJSON
           key={layerKey}
           data={geojson}
-          style={styleFor as any}
+          style={styleFor}
           onEachFeature={onEachFeature}
         />
       </MapContainer>
@@ -152,8 +192,16 @@ export default function KabupatenChoroplethMap({
         }}
       >
         <b>Jumlah sekolah</b>
+
         {SEQUENTIAL_SCALE.map((color, index) => (
-          <div key={color} style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          <div
+            key={color}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 6,
+            }}
+          >
             <span
               style={{
                 width: 14,
@@ -163,6 +211,7 @@ export default function KabupatenChoroplethMap({
                 borderRadius: 2,
               }}
             />
+
             <span>
               {index === 0
                 ? `≤ ${formatNumber(breaks[0] ?? 0)}`
@@ -172,8 +221,23 @@ export default function KabupatenChoroplethMap({
             </span>
           </div>
         ))}
-        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-          <span style={{ width: 14, height: 14, background: "#e5e7eb", borderRadius: 2 }} />
+
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 6,
+          }}
+        >
+          <span
+            style={{
+              width: 14,
+              height: 14,
+              background: "#e5e7eb",
+              borderRadius: 2,
+            }}
+          />
+
           <span>Tidak ada data</span>
         </div>
       </div>

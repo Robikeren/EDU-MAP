@@ -2,17 +2,16 @@ import { useMemo } from "react";
 import type { EChartsOption } from "echarts";
 import BaseChart from "./base_chart";
 import type { CommonChartProps } from "./chart_types";
-import { SEQUENTIAL_SCALE, baseTextStyle, formatNumber } from "./chart_theme";
+import { baseTextStyle, formatNumber } from "./chart_theme";
 
 interface HeatmapChartProps extends CommonChartProps {
-  xLabels: string[]; // contoh: jenjang (kolom)
-  yLabels: string[]; // contoh: wilayah (baris)
-  matrix: number[][]; // matrix[barisY][kolomX]
-  percentOfRow?: boolean; // true = warna menurut persentase terhadap total baris
+  xLabels: string[];
+  yLabels: string[];
+  matrix: number[][];
+  percentOfRow?: boolean;
   onCellClick?: (x: string, y: string) => void;
 }
 
-/** Heatmap jenjang x wilayah. Cocok untuk melihat wilayah dengan komposisi jenjang tidak seimbang. */
 export default function HeatmapChart({
   xLabels, yLabels, matrix, percentOfRow = false, title,
   height, loading, emptyText, className, onCellClick,
@@ -21,18 +20,27 @@ export default function HeatmapChart({
     const rowTotals = matrix.map((r) => r.reduce((s, v) => s + v, 0));
     const cells: [number, number, number, number][] = [];
     let max = 0;
+    
     matrix.forEach((row, y) =>
       row.forEach((v, x) => {
-        const shown = percentOfRow ? (rowTotals[y] ? (v / rowTotals[y]) * 100 : 0) : v;
+        // Kalkulasi persentase
+        const calc = percentOfRow ? (rowTotals[y] ? (v / rowTotals[y]) * 100 : 0) : v;
+        // Pengaman jika hasilnya NaN, jadikan 0
+        const shown = isNaN(calc) ? 0 : calc;
+        
         max = Math.max(max, shown);
         cells.push([x, y, +shown.toFixed(2), v]);
       })
     );
 
+    // Batas maksimum 100 untuk mode persentase
+    const visualMapMax = percentOfRow ? 100 : (max || 1);
+
     return {
       textStyle: baseTextStyle,
       title: title ? { text: title, left: 0, textStyle: { fontSize: 14, fontWeight: 600 } } : undefined,
-      grid: { left: 8, right: 24, top: title ? 44 : 16, bottom: 56, containLabel: true },
+      // Grid bottom dinaikkan agar tidak menabrak visualMap
+      grid: { left: 8, right: 24, top: title ? 44 : 16, bottom: 80, containLabel: true },
       tooltip: {
         position: "top",
         formatter: (p: any) => {
@@ -44,8 +52,15 @@ export default function HeatmapChart({
       xAxis: { type: "category", data: xLabels, splitArea: { show: true }, axisLabel: { interval: 0, hideOverlap: true } },
       yAxis: { type: "category", data: yLabels, splitArea: { show: true }, inverse: true },
       visualMap: {
-        min: 0, max: max || 1, calculable: true, orient: "horizontal", left: "center", bottom: 0,
-        inRange: { color: SEQUENTIAL_SCALE },
+        min: 0, 
+        max: visualMapMax, 
+        calculable: true, 
+        orient: "horizontal", 
+        left: "center", 
+        bottom: 10, // Digeser ke atas sedikit
+        itemWidth: 15,
+        itemHeight: 150,
+        inRange: { color: ['#E0F2FE', '#7DD3FC', '#38BDF8', '#0284C7', '#0C4A6E'] }, 
         formatter: (v: any) => (percentOfRow ? `${Math.round(v)}%` : formatNumber(Math.round(v))),
       },
       series: [
@@ -62,7 +77,7 @@ export default function HeatmapChart({
 
   return (
     <BaseChart
-      option={option} height={height ?? Math.max(300, yLabels.length * 34 + 110)}
+      option={option} height={height ?? Math.max(300, yLabels.length * 34 + 130)}
       loading={loading} empty={matrix.length === 0} emptyText={emptyText} className={className}
       onElementClick={
         onCellClick
